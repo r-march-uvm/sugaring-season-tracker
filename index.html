@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sugaring Season Freeze-Thaw Tracker</title>
+
+  <!-- Chart.js draws the bar chart. Loaded from a public CDN, pinned to version 4.4.1. -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <style>
+    /* ---------- Colors and basic look ----------
+       All colors are chosen to have strong contrast against their background. */
+    :root {
+      --bg: #fbf8f3;          /* warm off-white page */
+      --card: #ffffff;        /* white panels */
+      --text: #1f1a14;        /* near-black text */
+      --muted: #574c40;       /* softer text, still high contrast */
+      --border: #d9d0c3;
+      --freeze: #1f5f99;      /* blue for freeze-thaw days */
+      --sap: #a14a00;         /* maple-amber for strong sap days */
+      --banner-bg: #fff3cd;
+      --banner-text: #4d3800;
+      --error-bg: #fdecea;
+      --error-text: #8a1c12;
+      --link: #1a4f80;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+
+    h1 { font-size: 1.6rem; margin: 0.5rem 0 0.25rem; }
+    h2 { font-size: 1.2rem; margin: 0 0 0.75rem; }
+
+    a { color: var(--link); }
+
+    .banner {
+      background: var(--banner-bg);
+      color: var(--banner-text);
+      border: 1px solid #e6cf8a;
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin: 12px 0;
+      font-weight: 600;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin: 16px 0;
+    }
+
+    /* Town picker */
+    .controls label { font-weight: 600; margin-right: 8px; }
+    .controls select {
+      font-size: 1rem;
+      padding: 8px 10px;
+      border: 1px solid var(--muted);
+      border-radius: 6px;
+      background: #fff;
+      color: var(--text);
+      min-width: 200px;
+    }
+    .controls select:focus { outline: 3px solid var(--freeze); outline-offset: 2px; }
+    .toggle { margin-top: 12px; display: flex; align-items: center; gap: 8px; }
+    .toggle input { width: 20px; height: 20px; margin: 0; accent-color: var(--freeze); }
+    .toggle label { font-weight: 400; margin: 0; }
+
+    /* Note saying whether the numbers came from the live service or the saved copy */
+    .source-note { padding: 10px 14px; border-radius: 8px; margin: 12px 0; }
+    .source-note.live  { background: #e7f4ea; color: #1d4d2b; }
+    .source-note.saved { background: var(--banner-bg); color: var(--banner-text); font-weight: 600; }
+
+    /* Loading and error messages */
+    .status { padding: 12px 14px; border-radius: 8px; margin: 12px 0; }
+    .status.loading { background: #e8f0f8; color: #123a5e; }
+    .status.error   { background: var(--error-bg); color: var(--error-text); font-weight: 600; }
+    .hidden { display: none; }
+    /* Hidden on screen but still read aloud by screen readers */
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; overflow: hidden;
+      clip: rect(0 0 0 0); white-space: nowrap;
+    }
+
+    .skipped-note { color: var(--muted); font-size: 0.95rem; margin-top: 8px; }
+
+    /* The chart needs a box with a set height so it resizes nicely on phones */
+    .chart-box { position: relative; height: 380px; width: 100%; }
+
+    /* Table */
+    .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { background: #f3ede4; }
+
+    .how ul { padding-left: 1.2rem; margin: 0.5rem 0; }
+
+    footer {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 16px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      border-top: 1px solid var(--border);
+    }
+
+    @media (max-width: 500px) {
+      h1 { font-size: 1.3rem; }
+      .chart-box { height: 300px; }
+      .controls select { width: 100%; margin-top: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Sugaring Season Freeze-Thaw Tracker</h1>
+
+    <p class="banner" role="note">
+      Student demo for a UVM course. Modeled weather data, not official forecasts or station records.
+    </p>
+
+    <!-- Town picker -->
+    <section class="card controls">
+      <label for="town">Choose a town:</label>
+      <select id="town">
+        <option value="stalbans">St. Albans</option>
+        <option value="hardwick">Hardwick</option>
+        <option value="manchester">Manchester</option>
+      </select>
+
+      <!-- Backup option: if the live weather service fails, use the copy saved in the data folder -->
+      <div class="toggle">
+        <input type="checkbox" id="use-saved" checked>
+        <label for="use-saved">Use saved data if the live weather service fails</label>
+      </div>
+    </section>
+
+    <!-- Loading and error messages. aria-live makes screen readers announce changes. -->
+    <div id="loading" class="status loading hidden" role="status" aria-live="polite">
+      Loading weather data… this can take a few seconds.
+    </div>
+    <div id="error" class="status error hidden" role="alert"></div>
+    <div id="source" class="source-note hidden" role="status" aria-live="polite"></div>
+
+    <!-- Results (hidden until data arrives) -->
+    <div id="results" class="hidden">
+      <section class="card">
+        <h2 id="chart-title">Sugaring days per season</h2>
+        <div class="chart-box">
+          <canvas id="chart" role="img" aria-label="Bar chart of freeze-thaw days and strong sap days for each year"></canvas>
+        </div>
+        <p id="skipped" class="skipped-note"></p>
+      </section>
+
+      <section class="card">
+        <h2>10 most recent seasons</h2>
+        <div class="table-wrap">
+          <table>
+            <caption class="sr-only">Freeze-thaw and strong sap days, February 1 to April 30</caption>
+            <thead>
+              <tr>
+                <th scope="col">Season</th>
+                <th scope="col">Freeze-thaw days</th>
+                <th scope="col">Strong sap days</th>
+                <th scope="col">Days skipped</th>
+              </tr>
+            </thead>
+            <tbody id="table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- Plain-language explanation -->
+    <section class="card how">
+      <h2>How we count</h2>
+      <p>For each year we look only at <strong>February 1 through April 30</strong>, the usual maple sugaring window.</p>
+      <ul>
+        <li><strong>Freeze-thaw day:</strong> the night gets below freezing (low under 32&nbsp;°F) and the day warms above freezing (high over 32&nbsp;°F). This up-and-down is what makes sap move in maple trees.</li>
+        <li><strong>Strong sap day:</strong> a hard freeze at night (low of 25&nbsp;°F or colder) followed by a clearly warm day (high of 40&nbsp;°F or warmer). Sugarmakers often see the best runs on days like this.</li>
+      </ul>
+      <p>Every strong sap day is also a freeze-thaw day. Days with missing temperatures are skipped and counted separately.</p>
+      <p>These are <strong>simplified rules of thumb</strong>. Real sap flow also depends on snow cover, sun, tree health, and more.</p>
+    </section>
+  </main>
+
+  <footer>
+    <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>
+    ·
+    <a href="https://creativecommons.org/licenses/by/4.0/">Licensed CC BY 4.0</a>
+  </footer>
+
+  <script>
+    // ---------------------------------------------------------------
+    // 1. The towns we offer, with their map coordinates.
+    // ---------------------------------------------------------------
+    //    "savedFile" is a backup copy of the same weather data, kept in the data folder.
+    const TOWNS = {
+      stalbans:   { name: "St. Albans", lat: 44.81, lon: -73.08, savedFile: "data/stalbans.json" },
+      hardwick:   { name: "Hardwick",   lat: 44.50, lon: -72.37, savedFile: "data/hardwick.json" },
+      manchester: { name: "Manchester", lat: 43.16, lon: -73.07, savedFile: "data/manchester.json" }
+    };
+
+    // Grab the pieces of the page we will update.
+    const townSelect  = document.getElementById("town");
+    const loadingBox  = document.getElementById("loading");
+    const errorBox    = document.getElementById("error");
+    const resultsBox  = document.getElementById("results");
+    const tableBody   = document.getElementById("table-body");
+    const skippedNote = document.getElementById("skipped");
+    const chartTitle  = document.getElementById("chart-title");
+    const useSavedBox = document.getElementById("use-saved");
+    const sourceNote  = document.getElementById("source");
+
+    let chart = null;       // the Chart.js chart, once it exists
+    let requestNumber = 0;  // helps ignore old answers if the user switches towns quickly
+
+    // ---------------------------------------------------------------
+    // 2. Build the web address for the weather request.
+    //    One request gets every day from 1990 through April 2026.
+    // ---------------------------------------------------------------
+    function buildUrl(town) {
+      const params = new URLSearchParams({
+        latitude: town.lat,
+        longitude: town.lon,
+        start_date: "1990-01-01",
+        end_date: "2026-04-30",
+        daily: "temperature_2m_max,temperature_2m_min",
+        temperature_unit: "fahrenheit",
+        timezone: "America/New_York"
+      });
+      return "https://archive-api.open-meteo.com/v1/archive?" + params.toString();
+    }
+
+    // ---------------------------------------------------------------
+    // 3. Count the sugaring days for each year.
+    //    The weather service sends three matching lists:
+    //    dates, daily highs, and daily lows.
+    // ---------------------------------------------------------------
+    function countSeasons(daily) {
+      const seasons = {};  // one entry per year, e.g. seasons[2024] = { ... }
+
+      for (let i = 0; i < daily.time.length; i++) {
+        const date = daily.time[i];          // looks like "2024-03-15"
+        const year = Number(date.slice(0, 4));
+        const month = Number(date.slice(5, 7));
+
+        // Keep only February (2), March (3) and April (4).
+        if (month < 2 || month > 4) continue;
+
+        // Make an empty tally for this year the first time we see it.
+        if (!seasons[year]) {
+          seasons[year] = { year: year, freezeThaw: 0, strongSap: 0, skipped: 0 };
+        }
+
+        const high = daily.temperature_2m_max[i];
+        const low  = daily.temperature_2m_min[i];
+
+        // If either temperature is missing, skip the day but remember we skipped it.
+        if (high === null || low === null || high === undefined || low === undefined) {
+          seasons[year].skipped++;
+          continue;
+        }
+
+        // Freeze-thaw: low below 32 °F AND high above 32 °F.
+        if (low < 32 && high > 32) seasons[year].freezeThaw++;
+
+        // Strong sap: low 25 °F or colder AND high 40 °F or warmer.
+        if (low <= 25 && high >= 40) seasons[year].strongSap++;
+      }
+
+      // Turn the tally into a list sorted from oldest to newest year.
+      return Object.values(seasons).sort((a, b) => a.year - b.year);
+    }
+
+    // ---------------------------------------------------------------
+    // 4. Draw (or redraw) the grouped bar chart.
+    // ---------------------------------------------------------------
+    function drawChart(seasons, townName) {
+      const styles = getComputedStyle(document.documentElement);
+      const blue  = styles.getPropertyValue("--freeze").trim();
+      const amber = styles.getPropertyValue("--sap").trim();
+
+      // Remove the old chart before drawing a new one.
+      if (chart) chart.destroy();
+
+      chart = new Chart(document.getElementById("chart"), {
+        type: "bar",
+        data: {
+          labels: seasons.map(s => s.year),
+          datasets: [
+            { label: "Freeze-thaw days", data: seasons.map(s => s.freezeThaw), backgroundColor: blue },
+            { label: "Strong sap days",  data: seasons.map(s => s.strongSap),  backgroundColor: amber }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { position: "top", labels: { color: "#1f1a14" } },
+            tooltip: { mode: "index", intersect: false }
+          },
+          scales: {
+            x: { ticks: { color: "#1f1a14", autoSkip: true, maxRotation: 90 } },
+            y: {
+              beginAtZero: true,
+              ticks: { color: "#1f1a14", precision: 0 },
+              title: { display: true, text: "Days (Feb 1 – Apr 30)", color: "#1f1a14" }
+            }
+          }
+        }
+      });
+
+      chartTitle.textContent = "Sugaring days per season: " + townName;
+      document.getElementById("chart").setAttribute(
+        "aria-label",
+        "Bar chart for " + townName + " of freeze-thaw days and strong sap days for each year from " +
+        seasons[0].year + " to " + seasons[seasons.length - 1].year + ". The table below lists recent seasons."
+      );
+    }
+
+    // ---------------------------------------------------------------
+    // 5. Fill in the table with the 10 most recent seasons (newest first).
+    // ---------------------------------------------------------------
+    function fillTable(seasons) {
+      const recent = seasons.slice(-10).reverse();
+      tableBody.innerHTML = "";
+      for (const s of recent) {
+        const row = document.createElement("tr");
+        row.innerHTML =
+          "<th scope='row'>" + s.year + "</th>" +
+          "<td>" + s.freezeThaw + "</td>" +
+          "<td>" + s.strongSap + "</td>" +
+          "<td>" + s.skipped + "</td>";
+        tableBody.appendChild(row);
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // 6. Show how many days had to be skipped in total.
+    // ---------------------------------------------------------------
+    function showSkipped(seasons) {
+      const total = seasons.reduce((sum, s) => sum + s.skipped, 0);
+      skippedNote.textContent = total === 0
+        ? "Days skipped for missing data: 0. Every day in the window had both a high and a low."
+        : "Days skipped for missing data: " + total + " (see the table for recent years).";
+    }
+
+    // ---------------------------------------------------------------
+    // 7. Download weather data from a web address and check it looks right.
+    //    Used for both the live service and the saved backup file.
+    // ---------------------------------------------------------------
+    async function getWeather(url, whereFrom) {
+      // Same name with a capital first letter, for the start of a sentence.
+      const WhereFrom = whereFrom.charAt(0).toUpperCase() + whereFrom.slice(1);
+      let response;
+      try {
+        response = await fetch(url);
+      } catch (networkProblem) {
+        // fetch itself fails when there is no connection, or when the page
+        // was opened by double-clicking the file (browsers block that).
+        throw new Error("Could not reach " + whereFrom + ".");
+      }
+      if (!response.ok) {
+        throw new Error(WhereFrom + " answered with an error (code " + response.status + ").");
+      }
+      const data = await response.json();
+      if (!data.daily || !Array.isArray(data.daily.time)) {
+        throw new Error(WhereFrom + " sent data in an unexpected format.");
+      }
+      return data.daily;
+    }
+
+    // ---------------------------------------------------------------
+    // 8. The main job: get the data for the chosen town and show it.
+    //    First try the live weather service. If that fails and the
+    //    "Use saved data" box is ticked, fall back to the saved copy.
+    // ---------------------------------------------------------------
+    async function loadTown() {
+      const town = TOWNS[townSelect.value];
+      const myRequest = ++requestNumber;
+
+      // Show "loading", hide any old error, results, or data-source note.
+      loadingBox.classList.remove("hidden");
+      errorBox.classList.add("hidden");
+      resultsBox.classList.add("hidden");
+      sourceNote.classList.add("hidden");
+
+      let daily = null;      // the weather data, once we have it
+      let usedSaved = false; // true if we ended up using the backup copy
+      let liveError = null;  // why the live service failed, if it did
+
+      try {
+        // Step A: try the live weather service.
+        try {
+          daily = await getWeather(buildUrl(town), "the weather service");
+        } catch (err) {
+          liveError = err;
+        }
+
+        // Step B: if that failed, use the saved copy (only if the box is ticked).
+        if (!daily) {
+          if (!useSavedBox.checked) throw liveError;
+          try {
+            daily = await getWeather(town.savedFile, "the saved data file");
+            usedSaved = true;
+          } catch (savedError) {
+            throw new Error(liveError.message + " The saved data could not be loaded either. " + savedError.message);
+          }
+        }
+
+        // If the user picked another town while we waited, ignore this answer.
+        if (myRequest !== requestNumber) return;
+
+        const seasons = countSeasons(daily);
+        if (seasons.length === 0) throw new Error("No February–April data was found for this town.");
+
+        resultsBox.classList.remove("hidden");  // show first so the chart can measure its box
+        drawChart(seasons, town.name);
+        fillTable(seasons);
+        showSkipped(seasons);
+
+        // Tell the reader where the numbers came from.
+        if (usedSaved) {
+          sourceNote.className = "source-note saved";
+          sourceNote.textContent =
+            "Showing saved data for " + town.name + " because the live weather service failed. " +
+            liveError.message + " The saved copy covers January 1, 1990 to April 30, 2026.";
+        } else {
+          sourceNote.className = "source-note live";
+          sourceNote.textContent = "Showing live data from the weather service for " + town.name + ".";
+        }
+      } catch (err) {
+        if (myRequest !== requestNumber) return;
+        errorBox.textContent =
+          "Sorry, we couldn't load weather data for " + town.name + ". " +
+          (err.message || "Please check your internet connection.") +
+          (useSavedBox.checked ? "" : " Tick \"Use saved data\" to try the saved copy.") +
+          " Try again in a minute, or pick the town again.";
+        errorBox.classList.remove("hidden");
+      } finally {
+        if (myRequest === requestNumber) loadingBox.classList.add("hidden");
+      }
+    }
+
+    // When the user picks a different town or changes the backup box, load again.
+    // Also load St. Albans right away.
+    townSelect.addEventListener("change", loadTown);
+    useSavedBox.addEventListener("change", loadTown);
+    loadTown();
+  </script>
+</body>
+</html>
