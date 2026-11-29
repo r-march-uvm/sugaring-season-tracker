@@ -306,6 +306,12 @@
           labels: seasons.map(s => s.year),
           datasets: [
             { label: "Freeze-thaw days", data: seasons.map(s => s.freezeThaw), backgroundColor: blue },
+            // Line: average freeze-thaw days over the 10 seasons ending in each year.
+            // The first 9 years have fewer than 10 seasons behind them, so they get no point.
+            { type: "line", label: "Freeze-thaw days, 10-year average", order: -1,
+              data: seasons.map((s, i) => i < 9 ? null :
+                Math.round(seasons.slice(i - 9, i + 1).reduce((sum, x) => sum + x.freezeThaw, 0) / 10 * 10) / 10),
+              borderColor: "#1f1a14", backgroundColor: "#1f1a14", borderWidth: 3, pointRadius: 0, tension: 0.2 },
             { label: "Strong sap days",  data: seasons.map(s => s.strongSap),  backgroundColor: amber }
           ]
         },
